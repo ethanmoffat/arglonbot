@@ -319,6 +319,57 @@ public class MessageSelectorTest
         });
     }
 
+    [Test]
+    public void TestMoonPhaseRangeEndingOnLeapDayResolvesEndpointYearBeforeConstructingDate()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2023, 12, 20), new DateTime(2024, 2, 29), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Saturday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2023, 12, 30)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2024, 1, 6)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestMoonPhaseRangeStartingOnLeapDayNormalizesEndpointInNonLeapYear()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2024, 2, 29), new DateTime(2024, 3, 15), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Saturday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 3, 15)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 2, 27)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestMoonPhaseRangeEndingOnLeapDayNormalizesEndpointInNonLeapYear()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2023, 12, 20), new DateTime(2024, 2, 29), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Tuesday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 1, 14)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 3, 1)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
     [TestCase("2024-03-31", "2024-03-21", "2024-04-25", "FullMoon", WeekdayOccurrence.First, DayOfWeek.Sunday)]
     [TestCase("2025-04-20", "2025-03-21", "2025-04-25", "FullMoon", WeekdayOccurrence.First, DayOfWeek.Sunday)]
     [TestCase("2026-04-05", "2026-03-21", "2026-04-25", "FullMoon", WeekdayOccurrence.First, DayOfWeek.Sunday)]

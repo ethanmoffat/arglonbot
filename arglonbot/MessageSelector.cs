@@ -98,10 +98,10 @@ public class MessageSelector : IMessageSelector
 
         if (info.DateStart != null && info.DateEnd != null)
         {
-            var isInRange = IsInRecurringRange(time, info.DateStart.Value, info.DateEnd.Value);
+            var (start, end) = ResolveRecurringRangeForYear(time, info.DateStart.Value, info.DateEnd.Value);
+            var isInRange = time.Date >= start.Date && time.Date <= end.Date;
             if (isInRange && info.After != null)
             {
-                var (start, end) = ResolveRecurringRangeForYear(time, info.DateStart.Value, info.DateEnd.Value);
                 return EvaluateAter(time, start, end, info.After);
             }
             else
@@ -225,31 +225,40 @@ public class MessageSelector : IMessageSelector
 
     private static int MonthDayKey(DateTime value) => (value.Month * 100) + value.Day;
 
-    private static bool IsInRecurringRange(DateTime time, DateTime start, DateTime end)
-    {
-        var current = MonthDayKey(time);
-        var rangeStart = MonthDayKey(start);
-        var rangeEnd = MonthDayKey(end);
-
-        return rangeStart <= rangeEnd
-            ? current >= rangeStart && current <= rangeEnd
-            : current >= rangeStart || current <= rangeEnd;
-    }
-
     private static (DateTime Start, DateTime End) ResolveRecurringRangeForYear(DateTime time, DateTime start, DateTime end)
     {
-        var resolvedStart = new DateTime(time.Year, start.Month, start.Day);
-        var resolvedEnd = new DateTime(time.Year, end.Month, end.Day);
+        var currentKey = MonthDayKey(time);
+        var startKey = MonthDayKey(start);
+        var endKey = MonthDayKey(end);
 
-        if (MonthDayKey(start) <= MonthDayKey(end))
+        var startYear = time.Year;
+        var endYear = time.Year;
+
+        // A range such as December 20 - February 29 wraps across the new year.
+        if (startKey > endKey)
         {
-            return (resolvedStart, resolvedEnd);
+            if (currentKey >= startKey)
+            {
+                endYear++;
+            }
+            else
+            {
+                startYear--;
+            }
         }
 
-        // A range such as December 20 - January 5 wraps across the new year.
-        return MonthDayKey(time) >= MonthDayKey(start)
-            ? (resolvedStart, resolvedEnd.AddYears(1))
-            : (resolvedStart.AddYears(-1), resolvedEnd);
+        return (ResolveRangeEndpoint(startYear, start), ResolveRangeEndpoint(endYear, end));
+    }
+
+    private static DateTime ResolveRangeEndpoint(int year, DateTime endpoint)
+    {
+        // February 29 endpoints are observed on February 28 in non-leap years.
+        if (endpoint.Month == 2 && endpoint.Day == 29 && !DateTime.IsLeapYear(year))
+        {
+            return new DateTime(year, 2, 28);
+        }
+
+        return new DateTime(year, endpoint.Month, endpoint.Day);
     }
 
     private static bool DoesWeekOfMonthMatch(WeekdayOccurrence weekOfMonth, DateTime time) => weekOfMonth switch
