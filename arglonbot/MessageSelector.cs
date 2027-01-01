@@ -93,16 +93,15 @@ public class MessageSelector : IMessageSelector
 
         if (info.Date != null)
         {
-            return time.Date.Equals(info.Date.Value.Date);
+            return IsSameMonthAndDay(time, info.Date.Value);
         }
 
         if (info.DateStart != null && info.DateEnd != null)
         {
-            var isInRange = time >= info.DateStart.Value.Date && time <= info.DateEnd.Value.Date;
+            var (start, end) = ResolveRecurringRangeForYear(time, info.DateStart.Value, info.DateEnd.Value);
+            var isInRange = time.Date >= start.Date && time.Date <= end.Date;
             if (isInRange && info.After != null)
             {
-                var start = info.DateStart.Value;
-                var end = info.DateEnd.Value;
                 return EvaluateAter(time, start, end, info.After);
             }
             else
@@ -197,8 +196,8 @@ public class MessageSelector : IMessageSelector
                 replacement.Token,
                 (replacement.ReplacementType, inputMessage.DateStart.HasValue) switch
                 {
-                    (MessageInfo.ReplacementType.YearsSinceStart, true) => FormatNth(inputMessage.DateStart!.Value.YearsSince()),
-                    (MessageInfo.ReplacementType.MonthsSinceStart, true) => FormatNth(inputMessage.DateStart!.Value.MonthsSince()),
+                    (MessageInfo.ReplacementType.YearsSinceStart, true) => FormatNth(inputMessage.DateStart!.Value.YearsSince(time)),
+                    (MessageInfo.ReplacementType.MonthsSinceStart, true) => FormatNth(inputMessage.DateStart!.Value.MonthsSince(time)),
                     (MessageInfo.ReplacementType.EclipseLocation, _) => eclipse.Value?.Location ?? replacement.Value,
                     (MessageInfo.ReplacementType.EclipseType, _) => eclipse.Value?.Kind.ToString().ToLowerInvariant() ?? replacement.Value,
                     (MessageInfo.ReplacementType.EclipseTime, _) => eclipse.Value == null
@@ -219,6 +218,47 @@ public class MessageSelector : IMessageSelector
             3 => $"{interval}rd",
             _ => $"{interval}th"
         };
+    }
+
+    private static bool IsSameMonthAndDay(DateTime left, DateTime right) =>
+        MonthDayKey(left) == MonthDayKey(right);
+
+    private static int MonthDayKey(DateTime value) => (value.Month * 100) + value.Day;
+
+    private static (DateTime Start, DateTime End) ResolveRecurringRangeForYear(DateTime time, DateTime start, DateTime end)
+    {
+        var currentKey = MonthDayKey(time);
+        var startKey = MonthDayKey(start);
+        var endKey = MonthDayKey(end);
+
+        var startYear = time.Year;
+        var endYear = time.Year;
+
+        // A range such as December 20 - February 29 wraps across the new year.
+        if (startKey > endKey)
+        {
+            if (currentKey >= startKey)
+            {
+                endYear++;
+            }
+            else
+            {
+                startYear--;
+            }
+        }
+
+        return (ResolveRangeEndpoint(startYear, start), ResolveRangeEndpoint(endYear, end));
+    }
+
+    private static DateTime ResolveRangeEndpoint(int year, DateTime endpoint)
+    {
+        // February 29 endpoints are observed on February 28 in non-leap years.
+        if (endpoint.Month == 2 && endpoint.Day == 29 && !DateTime.IsLeapYear(year))
+        {
+            return new DateTime(year, 2, 28);
+        }
+
+        return new DateTime(year, endpoint.Month, endpoint.Day);
     }
 
     private static bool DoesWeekOfMonthMatch(WeekdayOccurrence weekOfMonth, DateTime time) => weekOfMonth switch

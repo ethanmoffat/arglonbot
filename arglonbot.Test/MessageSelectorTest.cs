@@ -1,7 +1,9 @@
 using System.Collections;
+using System.Text;
 
 using arglonbot.Configuration;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -53,6 +55,70 @@ public class MessageSelectorTest
     }
 
     [Test]
+    public void TestExactDateRuleMatchesSameMonthAndDayInOtherYears()
+    {
+        const string Message = "Happy new year 🥳";
+        const string DefaultMessage = "Good morning 😮";
+
+        AddExactDateRule(new DateTime(2025, 1, 1), Message);
+        AddDefaultRule(DefaultMessage);
+
+        var messageSelector = CreateSelector();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2026, 1, 1)), Is.EqualTo(Message));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2030, 1, 1)), Is.EqualTo(Message));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2030, 1, 2)), Is.EqualTo(DefaultMessage));
+        });
+    }
+
+    [Test]
+    public void TestYearlessConfiguredDateMatchesInASubsequentYear()
+    {
+        const string ConfigString = @"{
+    ""ArglonBotSettings"": {
+        ""BotToken"": """",
+        ""PeriodicOpenMouthSettings"": {
+            ""NotificationTime"": ""08:00:00"",
+            ""NotificationInterval"": ""1.00:00:00"",
+            ""Channels"": [],
+            ""Messages"": [
+                { ""Date"": ""January 1"", ""Message"": ""Happy new year 🥳"" },
+                { ""Message"": ""Good morning 😮"" }
+            ],
+            ""ExtraMessages"": []
+        }
+    }
+}";
+        var config = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(ConfigString)))
+            .Build();
+        var settings = new ArglonBotConfiguration
+        {
+            BotToken = "",
+            PeriodicOpenMouthSettings = new()
+            {
+                Channels = [],
+                Messages = [],
+                ExtraMessages = []
+            }
+        };
+        config.Bind(ArglonBotConfiguration.SectionName, settings);
+
+        var options = Mock.Of<IOptionsMonitor<ArglonBotConfiguration>>(x => x.CurrentValue == settings);
+        var messageSelector = new MessageSelector(
+            Mock.Of<ILoggerFactory>(x => x.CreateLogger(It.IsAny<string>()) == Mock.Of<ILogger>()),
+            options,
+            new EclipseResolver(new EclipsePathResolver(), new RegionDescriber()));
+
+        var nextYear = DateTime.Now.Year + 1;
+        Assert.That(
+            messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(nextYear, 1, 1)),
+            Is.EqualTo("Happy new year 🥳"));
+    }
+
+    [Test]
     public void TestNoMatchingRuleAndNoDefaultThrowsInvalidOperation()
     {
         const string Message = "Blaze itttt";
@@ -94,6 +160,44 @@ public class MessageSelectorTest
         var messageSelector = CreateSelector();
 
         Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, date), Is.EqualTo(matches ? MatchMessage : NoMatchMessage));
+    }
+
+    [Test]
+    public void TestDateRangeRuleMatchesSameMonthAndDayRangeInOtherYears()
+    {
+        const string MatchMessage = "Advent!";
+        const string NoMatchMessage = "default";
+
+        AddDateRangeRule(new DateTime(2025, 12, 1), new DateTime(2025, 12, 24), MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 12, 1)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 12, 24)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 11, 30)), Is.EqualTo(NoMatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 12, 25)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestDateRangeRuleSupportsRangesWrappingAcrossNewYear()
+    {
+        const string MatchMessage = "holiday window!";
+        const string NoMatchMessage = "default";
+
+        AddDateRangeRule(new DateTime(2025, 12, 20), new DateTime(2026, 1, 5), MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2026, 12, 25)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 1, 3)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2026, 12, 19)), Is.EqualTo(NoMatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2027, 1, 6)), Is.EqualTo(NoMatchMessage));
+        });
     }
 
     // MLK day - 3rd Monday of January
@@ -196,6 +300,74 @@ public class MessageSelectorTest
         var messageSelector = CreateSelector();
 
         Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, matchDate), Is.EqualTo(MatchMessage));
+    }
+
+    [Test]
+    public void TestMoonPhaseDateRangeAppliesToTheMatchedYear()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2025, 3, 21), new DateTime(2025, 4, 25), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Sunday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2026, 4, 5)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2026, 4, 6)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestMoonPhaseRangeEndingOnLeapDayResolvesEndpointYearBeforeConstructingDate()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2023, 12, 20), new DateTime(2024, 2, 29), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Saturday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2023, 12, 30)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2024, 1, 6)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestMoonPhaseRangeStartingOnLeapDayNormalizesEndpointInNonLeapYear()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2024, 2, 29), new DateTime(2024, 3, 15), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Saturday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 3, 15)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 2, 27)), Is.EqualTo(NoMatchMessage));
+        });
+    }
+
+    [Test]
+    public void TestMoonPhaseRangeEndingOnLeapDayNormalizesEndpointInNonLeapYear()
+    {
+        const string MatchMessage = "moon-based holiday!";
+        const string NoMatchMessage = "default";
+
+        AddMoonPhaseRule(new DateTime(2023, 12, 20), new DateTime(2024, 2, 29), "FullMoon", WeekdayOccurrence.First, DayOfWeek.Tuesday, MatchMessage);
+        AddDefaultRule(NoMatchMessage);
+
+        var messageSelector = CreateSelector();
+        Assert.Multiple(() =>
+        {
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 1, 14)), Is.EqualTo(MatchMessage));
+            Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, new DateTime(2025, 3, 1)), Is.EqualTo(NoMatchMessage));
+        });
     }
 
     [TestCase("2024-03-31", "2024-03-21", "2024-04-25", "FullMoon", WeekdayOccurrence.First, DayOfWeek.Sunday)]
@@ -307,6 +479,30 @@ public class MessageSelectorTest
         var messageSelector = CreateSelector();
 
         Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, testDate), Is.EqualTo(MatchMessage));
+    }
+
+    [Test]
+    public void TestYearsSinceStartTokenUsesTheMatchedDateRatherThanCurrentDate()
+    {
+        var matchDate = new DateTime(2021, 6, 20);
+        AddYearsAfterTokenReplacement(matchDate, new DateTime(2020, 6, 20), "{years}", "Happy {years} birthday");
+        AddDefaultRule("default");
+
+        var messageSelector = CreateSelector();
+
+        Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, matchDate), Is.EqualTo("Happy 1st birthday"));
+    }
+
+    [Test]
+    public void TestMonthsSinceStartTokenUsesTheMatchedDateRatherThanCurrentDate()
+    {
+        var matchDate = new DateTime(2020, 7, 20);
+        AddMonthsAfterTokenReplacement(matchDate, new DateTime(2020, 6, 20), "{months}", "Happy {months} monthiversary");
+        AddDefaultRule("default");
+
+        var messageSelector = CreateSelector();
+
+        Assert.That(messageSelector.FindMessageForDateTime(ChannelInfo.None, matchDate), Is.EqualTo("Happy 1st monthiversary"));
     }
 
     [TestCase(0, "th")]
